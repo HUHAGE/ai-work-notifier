@@ -1,0 +1,12 @@
+{
+  "name": "ai-work-notifier",
+  "version": "0.2.1",
+  "description": "Send iPhone Bark notifications for Claude Code and Codex lifecycle events.",
+  "author": {
+    "name": "HUHAGE",
+    "url": "https://github.com/HUHAGE"
+  },
+  "homepage": "https://github.com/HUHAGE/ai-work-notifier",
+  "repository": "https://github.com/HUHAGE/ai-work-notifier",
+  "keywords": ["bark", "notifications", "codex", "claude-code"]
+}

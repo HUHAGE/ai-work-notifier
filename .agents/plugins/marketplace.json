@@ -1,0 +1,20 @@
+{
+  "name": "ai-work-notifier",
+  "interface": {
+    "displayName": "AI Work Notifier"
+  },
+  "plugins": [
+    {
+      "name": "ai-work-notifier",
+      "source": {
+        "source": "local",
+        "path": "./plugins/ai-work-notifier"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

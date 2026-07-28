@@ -1,0 +1,22 @@
+{
+  "name": "ai-work-notifier",
+  "version": "0.2.1",
+  "description": "Send iPhone Bark notifications when Codex or Claude Code needs approval, finishes work, or appears to stop unexpectedly.",
+  "author": {
+    "name": "HUHAGE",
+    "url": "https://github.com/HUHAGE"
+  },
+  "homepage": "https://github.com/HUHAGE/ai-work-notifier",
+  "repository": "https://github.com/HUHAGE/ai-work-notifier",
+  "keywords": ["bark", "notifications", "codex", "claude-code"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "AI Work Notifier",
+    "shortDescription": "Send Codex and Claude Code alerts to an iPhone with Bark.",
+    "longDescription": "Captures Codex and Claude Code lifecycle hooks, sends safe Bark notifications, and monitors abnormal exits.",
+    "developerName": "HUHAGE",
+    "category": "Productivity",
+    "capabilities": [],
+    "defaultPrompt": "Configure and test AI Work Notifier for my iPhone."
+  }
+}

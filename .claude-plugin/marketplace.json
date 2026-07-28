@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "ai-work-notifier",
+  "description": "Bark notifications for Codex and Claude Code lifecycle events.",
+  "owner": {
+    "name": "HUHAGE"
+  },
+  "plugins": [
+    {
+      "name": "ai-work-notifier",
+      "description": "Send iPhone Bark alerts when Codex or Claude Code needs approval, finishes work, or stops unexpectedly.",
+      "source": "./plugins/ai-work-notifier",
+      "category": "productivity"
+    }
+  ]
+}

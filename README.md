@@ -1,0 +1,175 @@
+# AI Work Notifier
+
+AI Work Notifier 把 Codex 和 Claude Code 的关键状态通过 [Bark](https://github.com/Finb/Bark) 推送到 iPhone。离开电脑后，你仍能及时知道 AI 编程任务何时需要授权、何时完成，以及是否疑似异常退出。
+
+## 功能
+
+- 同时支持 Codex 和 Claude Code。
+- 请求授权时发送提醒，但不会自动批准或拒绝操作。
+- 回合完成、会话结束、任务失败时发送结果提醒。
+- macOS watchdog 可检测 Codex/Claude Code 进程异常消失。
+- 自动去重，避免同一事件重复推送。
+- 推送前裁剪长文本，并遮盖常见 token、key、secret 和 Bearer 凭据。
+- Bark 地址可存入 macOS Keychain，无需写入代码或配置仓库。
+
+## 提醒事件和铃声
+
+| 场景 | 来源 | Bark 铃声 |
+| --- | --- | --- |
+| 请求授权 | Claude Code `PermissionRequest` / Codex 授权事件 | `calypso` |
+| 回合或任务完成 | Claude Code `Stop` / Codex `task_complete` | `healthnotification` |
+| 会话结束 | Claude Code `SessionEnd` | `healthnotification` |
+| 失败或疑似异常退出 | watchdog | `healthnotification` |
+
+Codex 当前通过会话日志和 watchdog 识别事件；Claude Code 使用原生 hooks，并与 Codex 共用异常退出监控。
+
+## 环境要求
+
+- macOS（watchdog 使用 `launchd`，密钥安全存储使用 Keychain）
+- Node.js 18 或更高版本
+- 已安装 Codex CLI 或 Claude Code
+- iPhone 已安装 Bark，并取得个人推送地址，例如 `https://api.day.app/<your-key>`
+
+## 安装
+
+先克隆仓库：
+
+```bash
+git clone https://github.com/HUHAGE/ai-work-notifier.git
+cd ai-work-notifier
+```
+
+### Claude Code
+
+把仓库添加为 marketplace，再安装插件：
+
+```bash
+claude plugin marketplace add "$PWD"
+claude plugin install ai-work-notifier@ai-work-notifier --scope user
+```
+
+重启 Claude Code，使 hooks 生效。
+
+### Codex
+
+把同一仓库添加为 marketplace，再安装插件：
+
+```bash
+codex plugin marketplace add "$PWD"
+codex plugin add ai-work-notifier@ai-work-notifier
+```
+
+重新打开一个 Codex 会话，使新安装的 skill 生效。
+
+### 安装异常退出监控
+
+在仓库根目录执行：
+
+```bash
+./plugins/ai-work-notifier/scripts/install-watchdog.sh
+```
+
+脚本会创建并启动用户级 `launchd` 服务 `com.ai.work-notifier.watchdog`。它默认把状态和日志写到 `~/.codex/state/ai-work-notifier/`。
+
+## 配置 Bark
+
+推荐把 Bark 地址写入 macOS Keychain：
+
+```bash
+security add-generic-password \
+  -a "$USER" \
+  -s ai-work-notifier-bark-url \
+  -w 'https://api.day.app/<your-key>' \
+  -U
+```
+
+也可以在启动 Codex 或 Claude Code 前设置环境变量：
+
+```bash
+export AI_WORK_NOTIFIER_BARK_URL='https://api.day.app/<your-key>'
+```
+
+Keychain 和新环境变量都不存在时，插件会兼容读取旧配置 `CODEX_BARK_URL` 或 Keychain 项 `codex-bark-url`。不要把真实 Bark 地址提交到仓库。
+
+## 验证
+
+运行内置测试，检查双端事件、去重、脱敏和铃声映射：
+
+```bash
+node plugins/ai-work-notifier/scripts/smoke-test.mjs
+```
+
+也可以执行一次不会发送到手机的 dry run：
+
+```bash
+AI_WORK_NOTIFIER_DRY_RUN=1 \
+node plugins/ai-work-notifier/scripts/work-notify.mjs \
+  --event permission-request \
+  --provider claude <<'JSON'
+{"cwd":"/tmp/demo","session_id":"test","tool_name":"Bash","tool_input":{"command":"echo hello"}}
+JSON
+```
+
+通知 JSON 会输出到标准错误，其中授权提醒的 `sound` 应为 `calypso`。
+
+## 手动发送完成提醒
+
+```bash
+node plugins/ai-work-notifier/scripts/work-notify.mjs \
+  --event done \
+  --provider codex <<'JSON'
+{"cwd":"/path/to/repo","session_id":"manual","turn_id":"manual","summary":"Task completed"}
+JSON
+```
+
+Claude Code 任务请把 `--provider codex` 改为 `--provider claude`。
+
+## 更新
+
+```bash
+git pull
+claude plugin marketplace update ai-work-notifier
+claude plugin update ai-work-notifier@ai-work-notifier
+codex plugin add ai-work-notifier@ai-work-notifier
+```
+
+更新后再次运行 `install-watchdog.sh`，确保 `launchd` 指向当前脚本和 Node.js 路径，并重启对应客户端。
+
+## 排障
+
+### 手机没有收到推送
+
+1. 在 Bark App 中直接测试个人推送地址。
+2. 用上面的 dry run 确认事件能生成通知 JSON。
+3. 检查 Keychain 项：
+
+```bash
+security find-generic-password -a "$USER" -s ai-work-notifier-bark-url -w
+```
+
+4. 检查 watchdog：
+
+```bash
+launchctl print "gui/$(id -u)/com.ai.work-notifier.watchdog"
+tail -n 50 ~/.codex/state/ai-work-notifier/watchdog.error.log
+```
+
+### 铃声没有变化
+
+确认 Bark App 支持并允许对应铃声，且系统没有开启静音或专注模式。重新运行 smoke test，授权事件应显示 `calypso`，其余事件应显示 `healthnotification`。
+
+### Claude Code 没有触发提醒
+
+运行 `claude plugin list` 确认插件已启用，然后重启 Claude Code。插件 hooks 使用 `${CLAUDE_PLUGIN_ROOT}` 定位脚本，不依赖当前工作目录。
+
+### Codex 没有触发提醒
+
+运行 `codex plugin list` 确认插件已安装，并检查 watchdog 是否正在运行。Codex 的通知依赖会话日志检测，因此安装 watchdog 是完整功能所必需的。
+
+## 隐私和安全
+
+- 插件不会批准、拒绝或修改任何授权请求。
+- 发送给 Bark 的字段仅包括标题、正文、分组和铃声。
+- 通知正文会裁剪，并遮盖常见凭据格式；仍建议避免在任务完成信息中输出敏感内容。
+- 运行状态和通知 outbox 仅保存在本机状态目录，不应提交到 Git。
+- 仓库不包含 Bark 地址、API 密钥或用户运行数据。

@@ -16,12 +16,12 @@ AI Work Notifier 把 Codex 和 Claude Code 的关键状态通过 [Bark](https://
 
 | 场景 | 来源 | Bark 铃声 |
 | --- | --- | --- |
-| 请求授权 | Claude Code `PermissionRequest` / Codex 授权事件 | `calypso` |
-| 回合或任务完成 | Claude Code `Stop` / Codex `task_complete` | `healthnotification` |
-| 会话结束 | Claude Code `SessionEnd` | `healthnotification` |
-| 失败或疑似异常退出 | watchdog | `healthnotification` |
+| 请求授权 | Claude Code / Codex `PermissionRequest` | `healthnotification` |
+| 回合或任务完成 | Claude Code `Stop` / Codex `Stop` 或 `task_complete` | `multiwayinvitation` |
+| 会话结束 | Claude Code / Codex `SessionEnd` | `multiwayinvitation` |
+| 失败或疑似异常退出 | watchdog | `multiwayinvitation` |
 
-Codex 当前通过会话日志和 watchdog 识别事件；Claude Code 使用原生 hooks，并与 Codex 共用异常退出监控。
+Codex 和 Claude Code 都使用原生 hooks。Codex 的 `PermissionRequest` hook 可覆盖 Browser Use/MCP elicitation 类授权，例如 `access_browser_origin`；会话日志和 watchdog 仅作为完成、失败和异常退出的兜底。watchdog 不会根据 `require_escalated` 猜测授权状态，因此 Codex 自动审核通过的请求不会产生误报。
 
 ## 环境要求
 
@@ -59,7 +59,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add ai-work-notifier@ai-work-notifier
 ```
 
-重新打开一个 Codex 会话，使新安装的 skill 生效。
+安装下面的 watchdog 后，重新打开一个 Codex 任务，使新 hooks 生效。
 
 ### 安装异常退出监控
 
@@ -69,7 +69,7 @@ codex plugin add ai-work-notifier@ai-work-notifier
 ./plugins/ai-work-notifier/scripts/install-watchdog.sh
 ```
 
-脚本会创建并启动用户级 `launchd` 服务 `com.ai.work-notifier.watchdog`。它默认把状态和日志写到 `~/.codex/state/ai-work-notifier/`。
+脚本会先将 notifier hooks 幂等合并到 `~/.codex/hooks.json`，保留其他 hook，并在配置变更前创建带时间戳的备份。然后它会创建并启动用户级 `launchd` 服务 `com.ai.work-notifier.watchdog`，默认把状态和日志写到 `~/.codex/state/ai-work-notifier/`。
 
 ## 配置 Bark
 
@@ -110,7 +110,7 @@ node plugins/ai-work-notifier/scripts/work-notify.mjs \
 JSON
 ```
 
-通知 JSON 会输出到标准错误，其中授权提醒的 `sound` 应为 `calypso`。
+通知 JSON 会输出到标准错误，其中授权提醒的 `sound` 应为 `healthnotification`。
 
 ## 手动发送完成提醒
 
@@ -156,7 +156,7 @@ tail -n 50 ~/.codex/state/ai-work-notifier/watchdog.error.log
 
 ### 铃声没有变化
 
-确认 Bark App 支持并允许对应铃声，且系统没有开启静音或专注模式。重新运行 smoke test，授权事件应显示 `calypso`，其余事件应显示 `healthnotification`。
+确认 Bark App 支持并允许对应铃声，且系统没有开启静音或专注模式。重新运行 smoke test，授权事件应显示 `healthnotification`，其余事件应显示 `multiwayinvitation`。
 
 ### Claude Code 没有触发提醒
 
@@ -164,7 +164,7 @@ tail -n 50 ~/.codex/state/ai-work-notifier/watchdog.error.log
 
 ### Codex 没有触发提醒
 
-运行 `codex plugin list` 确认插件已安装，并检查 watchdog 是否正在运行。Codex 的通知依赖会话日志检测，因此安装 watchdog 是完整功能所必需的。
+运行 `codex plugin list` 确认插件已安装，检查 `~/.codex/hooks.json` 是否有 notifier 的 `PermissionRequest` 条目，并检查 watchdog 是否正在运行。修改 hooks 后需要新建 Codex 任务。
 
 ## 隐私和安全
 

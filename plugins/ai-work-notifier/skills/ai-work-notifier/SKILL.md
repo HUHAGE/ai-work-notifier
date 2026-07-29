@@ -27,11 +27,11 @@ Install the abnormal-stop watchdog with:
 scripts/install-watchdog.sh
 ```
 
-The script creates a per-user `launchd` agent. Codex session logs provide fallback event detection; Claude Code uses its native hooks and shares the watchdog for abnormal-stop detection.
+The script idempotently merges native Codex hooks into `~/.codex/hooks.json`, preserving other hooks, and creates a per-user `launchd` agent. Codex session logs provide completion and failure fallback detection; Claude Code uses the plugin hooks and shares the watchdog for abnormal-stop detection. The watchdog must not infer approval requests from `require_escalated`, because Codex may approve them automatically. Start a new Codex task after hook changes.
 
 ## Events
 
-- `PermissionRequest` sends an approval alert and never approves or denies the request.
+- `PermissionRequest` sends an approval alert and never approves or denies the request. Codex Browser Use and MCP elicitation requests such as `access_browser_origin` are covered by this native hook.
 - `Stop` sends a turn-finished alert with a clipped, redacted final message.
 - `SessionEnd` sends a session-ended alert.
 - `watchdog.mjs` reports an active Codex or Claude Code session when its client process disappears after the stale threshold.
@@ -50,5 +50,5 @@ Use `--provider claude` when the completion belongs to Claude Code.
 
 Run the notifier in dry-run mode with representative Codex and Claude Code JSON fixtures. Verify provider-specific titles and groups, duplicate suppression, secret redaction, and these Bark sounds:
 
-- approval requests: `calypso`
-- successful completion and all other notifications: `healthnotification`
+- approval requests: `healthnotification`
+- successful completion and all other notifications: `multiwayinvitation`

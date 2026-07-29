@@ -81,6 +81,22 @@ async function withStateLock(work) {
 
 function inputField(input, name, fallback = "") { return input?.[name] ?? fallback; }
 
+function approvalDetail(input, client) {
+  const candidates = [
+    input?.tool_input?.command,
+    input?.tool_input?.cmd,
+    input?.tool_input?.description,
+    input?.tool_input?.origin,
+    input?.tool_input?.tool_params?.origin,
+    input?.origin,
+    input?.message,
+    input?.reason
+  ];
+  const value = candidates.find((candidate) => candidate !== undefined && candidate !== null && candidate !== "");
+  if (value === undefined) return `${client.name} requested an action`;
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
 function barkUrl() {
   if (process.env.AI_WORK_NOTIFIER_BARK_URL) return process.env.AI_WORK_NOTIFIER_BARK_URL;
   if (process.env.CODEX_BARK_URL) return process.env.CODEX_BARK_URL;
@@ -103,15 +119,16 @@ function buildNotification(input) {
   const session = inputField(input, "session_id", "unknown");
   const turn = inputField(input, "turn_id");
   const requestId = inputField(input, "tool_use_id") || inputField(input, "request_id");
+  const isApproval = event === "permission-request" || input?.hook_event_name === "PermissionRequest";
   const base = {
     provider, client: client.name, session_id: session, turn_id: turn, request_id: requestId,
     cwd, workspace, event, timestamp: new Date().toISOString(), level: "active",
-    group: client.group, sound: event === "permission-request" ? "calypso" : "healthnotification"
+    group: client.group, sound: isApproval ? "healthnotification" : "multiwayinvitation"
   };
 
-  if (event === "permission-request" || input?.hook_event_name === "PermissionRequest") {
+  if (isApproval) {
     const tool = inputField(input, "tool_name", "tool");
-    const raw = input?.tool_input?.command || input?.tool_input?.cmd || input?.tool_input?.description || `${client.name} requested an action`;
+    const raw = approvalDetail(input, client);
     return { ...base, title: `${client.name} needs approval`, body: `[${workspace}] ${tool}: ${redact(raw)}` };
   }
   if (event === "stop" || input?.hook_event_name === "Stop") {

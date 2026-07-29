@@ -16,10 +16,12 @@ if [[ ! -x "$NODE_BIN" ]]; then
   exit 1
 fi
 
-if [[ ! -f "$WATCHDOG" || ! -f "$PLUGIN_ROOT/scripts/work-notify.mjs" ]]; then
+if [[ ! -f "$WATCHDOG" || ! -f "$PLUGIN_ROOT/scripts/work-notify.mjs" || ! -f "$PLUGIN_ROOT/scripts/install-codex-hooks.mjs" ]]; then
   print -u2 "Notifier scripts were not found under $PLUGIN_ROOT."
   exit 1
 fi
+
+"$NODE_BIN" "$PLUGIN_ROOT/scripts/install-codex-hooks.mjs"
 
 mkdir -p "$(dirname "$PLIST")" "$STATE_DIR"
 cat > "$PLIST" <<EOF

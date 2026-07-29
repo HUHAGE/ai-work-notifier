@@ -44,12 +44,6 @@ function sessionId(file) {
   return path.basename(file).match(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i)?.[1] || file;
 }
 
-function decodedField(source, field) {
-  const match = String(source || "").match(new RegExp(`${field}[\"']*\\s*:\\s*[\"']((?:\\\\.|[^\"])*)\"`));
-  if (!match) return "";
-  try { return JSON.parse(`"${match[1]}"`); } catch { return match[1]; }
-}
-
 function recentSessionFiles(knownFiles) {
   const result = spawnSync("/usr/bin/find", [sessionsRoot, "-type", "f", "-name", "*.jsonl", "-mmin", "-120"], {
     encoding: "utf8",
@@ -75,24 +69,6 @@ function processEvent(file, item, freshAfter, monitorState) {
   }
 
   if (monitorState.ignoredSessions[session]) return;
-
-  if (item.type === "response_item" && ["custom_tool_call", "function_call"].includes(payload.type)) {
-    const source = payload.input || payload.arguments || "";
-    if (!/sandbox_permissions[\\"']*\s*:\s*[\\"']require_escalated/.test(source)) return;
-    const reason = decodedField(source, "justification") || "Codex requested permission to run a local action";
-    const cwd = decodedField(source, "workdir") || monitorState.cwds[session] || "";
-    emit("permission-request", {
-      provider: "codex",
-      hook_event_name: "PermissionRequest",
-      session_id: session,
-      turn_id: turn,
-      tool_use_id: payload.call_id || payload.id || "",
-      cwd,
-      tool_name: payload.name || "tool",
-      tool_input: { description: reason }
-    });
-    return;
-  }
 
   if (item.type !== "event_msg") return;
   if (payload.type === "task_complete") {
@@ -180,4 +156,4 @@ async function check() {
 }
 
 await check();
-setInterval(() => check().catch(() => {}), pollMs);
+if (process.env.CODEX_WATCHDOG_ONCE !== "1") setInterval(() => check().catch(() => {}), pollMs);

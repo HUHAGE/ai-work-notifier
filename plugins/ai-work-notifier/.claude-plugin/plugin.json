@@ -1,6 +1,6 @@
 {
   "name": "ai-work-notifier",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "description": "Send iPhone Bark notifications for Claude Code and Codex lifecycle events.",
   "author": {
     "name": "HUHAGE",

@@ -15,6 +15,7 @@ const sessionsRoot = process.env.CODEX_SESSIONS_DIR || path.join(os.homedir(), "
 const staleMs = Number(process.env.CODEX_WATCHDOG_STALE_MS || 15 * 60 * 1000);
 const pollMs = Number(process.env.CODEX_WATCHDOG_POLL_MS || 10 * 1000);
 const initialLookbackMs = Number(process.env.CODEX_WATCHDOG_INITIAL_LOOKBACK_MS || 10 * 60 * 1000);
+const approvalDelayMs = Number(process.env.CODEX_WATCHDOG_APPROVAL_DELAY_MS || 20 * 1000);
 const notifyScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "work-notify.mjs");
 
 async function readJson(file, fallback) {
@@ -44,6 +45,107 @@ function sessionId(file) {
   return path.basename(file).match(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i)?.[1] || file;
 }
 
+function decodedField(source, field) {
+  for (const quote of ['"', "'"]) {
+    const match = String(source || "").match(new RegExp(`\\b${field}\\s*:\\s*${quote}((?:\\\\.|[^${quote}\\\\])*)${quote}`));
+    if (!match) continue;
+    if (quote === '"') {
+      try { return JSON.parse(`"${match[1]}"`); } catch { /* Return the captured value below. */ }
+    }
+    return match[1].replace(/\\\\'/g, "'");
+  }
+  return "";
+}
+
+function escalationRequest(value, depth = 0) {
+  if (depth > 8 || value === null || value === undefined) return null;
+  if (typeof value === "string") {
+    const source = value.trim();
+    if (!source) return null;
+    try {
+      const parsed = JSON.parse(source);
+      if (parsed !== source) {
+        const nested = escalationRequest(parsed, depth + 1);
+        if (nested) return nested;
+      }
+    } catch { /* functions.exec inputs are JavaScript source, not JSON. */ }
+    return /sandbox_permissions[\\"']*\s*:\s*[\\"']require_escalated/.test(source)
+      ? source
+      : null;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const nested = escalationRequest(item, depth + 1);
+      if (nested) return nested;
+    }
+    return null;
+  }
+  if (typeof value === "object") {
+    if (value.sandbox_permissions === "require_escalated") return value;
+    for (const nestedValue of Object.values(value)) {
+      const nested = escalationRequest(nestedValue, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+function escalationField(request, field) {
+  if (request && typeof request === "object" && !Array.isArray(request)) {
+    const value = request[field];
+    if (typeof value === "string") return value;
+  }
+  return typeof request === "string" ? decodedField(request, field) : "";
+}
+
+function browserOriginRequest(value, depth = 0) {
+  if (depth > 8 || value === null || value === undefined) return null;
+  if (typeof value === "string") {
+    const source = value.trim();
+    if (!source) return null;
+    try {
+      const parsed = JSON.parse(source);
+      if (parsed !== source) {
+        const nested = browserOriginRequest(parsed, depth + 1);
+        if (nested) return nested;
+      }
+    } catch { /* functions.exec inputs are JavaScript source, not JSON. */ }
+    // Browser origin confirmations are not emitted as Codex PermissionRequest events.
+    // A literal external navigation is the only useful signal in the session JSONL.
+    const navigation = source.match(/\.\s*(?:goto|navigate)\s*\(\s*(?:"([^"]+)"|'([^']+)'|`([^`]+)`)/s);
+    const target = navigation?.[1] || navigation?.[2] || navigation?.[3];
+    if (!target || !/\bbrowser\b/.test(source)) return null;
+    try {
+      const url = new URL(target);
+      return ["http:", "https:"].includes(url.protocol) ? { origin: url.origin } : null;
+    } catch { return null; }
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const nested = browserOriginRequest(item, depth + 1);
+      if (nested) return nested;
+    }
+    return null;
+  }
+  if (typeof value === "object") {
+    for (const nestedValue of Object.values(value)) {
+      const nested = browserOriginRequest(nestedValue, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+function requestKey(session, callId) {
+  return `${session}:${callId}`;
+}
+
+function clearPendingForSession(monitorState, session) {
+  for (const [key, pending] of Object.entries(monitorState.pendingApprovals)) {
+    if (pending.session_id === session) delete monitorState.pendingApprovals[key];
+  }
+}
+
 function recentSessionFiles(knownFiles) {
   const result = spawnSync("/usr/bin/find", [sessionsRoot, "-type", "f", "-name", "*.jsonl", "-mmin", "-120"], {
     encoding: "utf8",
@@ -70,7 +172,39 @@ function processEvent(file, item, freshAfter, monitorState) {
 
   if (monitorState.ignoredSessions[session]) return;
 
+  if (item.type === "response_item" && ["custom_tool_call_output", "function_call_output"].includes(payload.type)) {
+    const callId = payload.call_id || payload.id;
+    if (callId) delete monitorState.pendingApprovals[requestKey(session, callId)];
+    return;
+  }
+
+  if (item.type === "response_item" && ["custom_tool_call", "function_call"].includes(payload.type)) {
+    const toolInput = payload.input ?? payload.arguments;
+    const request = escalationRequest(toolInput);
+    const browserRequest = request ? null : browserOriginRequest(toolInput);
+    const callId = payload.call_id || payload.id;
+    if ((!request && !browserRequest) || !callId) return;
+    const key = requestKey(session, callId);
+    monitorState.pendingApprovals[key] ||= {
+      requested_at: timestamp,
+      provider: "codex",
+      hook_event_name: "PermissionRequest",
+      session_id: session,
+      turn_id: turn,
+      tool_use_id: callId,
+      cwd: escalationField(request, "workdir") || monitorState.cwds[session] || "",
+      tool_name: browserRequest ? "access_browser_origin" : (payload.name || "tool"),
+      tool_input: browserRequest || {
+        description: escalationField(request, "justification") || "Codex requested permission to run a local action"
+      }
+    };
+    return;
+  }
+
   if (item.type !== "event_msg") return;
+  if (["task_complete", "turn_aborted", "stream_error"].includes(payload.type)) {
+    clearPendingForSession(monitorState, session);
+  }
   if (payload.type === "task_complete") {
     emit("stop", {
       provider: "codex",
@@ -88,6 +222,14 @@ function processEvent(file, item, freshAfter, monitorState) {
       cwd: monitorState.cwds[session] || "",
       summary: payload.message || payload.error || `Codex reported ${payload.type}`
     });
+  }
+}
+
+function checkPendingApprovals(monitorState, now) {
+  for (const pending of Object.values(monitorState.pendingApprovals)) {
+    if (pending.notified_at || now - pending.requested_at < approvalDelayMs) continue;
+    emit("permission-request", pending);
+    pending.notified_at = now;
   }
 }
 
@@ -141,13 +283,17 @@ async function checkAbnormalStops(monitorState, now) {
 
 async function check() {
   const now = Date.now();
-  const monitorState = await readJson(monitorStatePath, { offsets: {}, reportedFailures: {}, cwds: {}, ignoredSessions: {} });
+  const monitorState = await readJson(monitorStatePath, {
+    offsets: {}, reportedFailures: {}, cwds: {}, ignoredSessions: {}, pendingApprovals: {}
+  });
   monitorState.offsets ||= {};
   monitorState.reportedFailures ||= {};
   monitorState.cwds ||= {};
   monitorState.ignoredSessions ||= {};
+  monitorState.pendingApprovals ||= {};
   const files = recentSessionFiles(Object.keys(monitorState.offsets));
   for (const file of files) await scanSessionFile(file, monitorState, now);
+  checkPendingApprovals(monitorState, now);
   await checkAbnormalStops(monitorState, now);
   monitorState.reportedFailures = Object.fromEntries(
     Object.entries(monitorState.reportedFailures).filter(([, time]) => now - time < 86_400_000)

@@ -125,47 +125,219 @@ try {
   const watchdogState = path.join(tempRoot, "watchdog-state");
   fs.mkdirSync(watchdogSessions, { recursive: true });
   const watchdogSession = path.join(watchdogSessions, "019fab74-208b-7371-b433-589ab3459587.jsonl");
-  const now = new Date().toISOString();
+  const completedSession = path.join(watchdogSessions, "019fab74-208b-7371-b433-589ab3459588.jsonl");
+  const old = new Date(Date.now() - 30_000).toISOString();
+  const recent = new Date(Date.now() - 5_000).toISOString();
   fs.writeFileSync(watchdogSession, [
+    JSON.stringify({ timestamp: old, type: "turn_context", payload: { cwd: "/tmp/project" } }),
     JSON.stringify({
-      timestamp: now,
-      type: "turn_context",
-      payload: { cwd: "/tmp/project" }
-    }),
-    JSON.stringify({
-      timestamp: now,
+      timestamp: old,
       type: "response_item",
       payload: {
         type: "custom_tool_call",
         call_id: "auto-approved-call",
         name: "exec",
-        input: JSON.stringify({
+        input: "const result = await tools.exec_command({ cmd: 'curl https://example.test', sandbox_permissions: 'require_escalated', justification: 'Allow public API access' });"
+      }
+    }),
+    JSON.stringify({
+      timestamp: old,
+      type: "response_item",
+      payload: { type: "custom_tool_call_output", call_id: "auto-approved-call", output: "approved" }
+    }),
+    JSON.stringify({
+      timestamp: old,
+      type: "response_item",
+      payload: {
+        type: "function_call",
+        call_id: "quick-function-call",
+        name: "exec_command",
+        arguments: JSON.stringify({
           sandbox_permissions: "require_escalated",
-          justification: "Allow public API access"
+          justification: "Quick function call"
         })
       }
     }),
     JSON.stringify({
-      timestamp: now,
+      timestamp: old,
+      type: "response_item",
+      payload: { type: "function_call_output", call_id: "quick-function-call", output: "completed" }
+    }),
+    JSON.stringify({
+      timestamp: old,
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call",
+        call_id: "rejected-call",
+        name: "exec",
+        input: JSON.stringify({ sandbox_permissions: "require_escalated", justification: "Rejected request" })
+      }
+    }),
+    JSON.stringify({
+      timestamp: old,
+      type: "response_item",
+      payload: { type: "custom_tool_call_output", call_id: "rejected-call", output: "rejected" }
+    }),
+    JSON.stringify({
+      timestamp: old,
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call",
+        call_id: "aborted-call",
+        name: "exec",
+        input: JSON.stringify({ sandbox_permissions: "require_escalated", justification: "Aborted request" })
+      }
+    }),
+    JSON.stringify({
+      timestamp: old,
       type: "event_msg",
-      payload: { type: "task_complete", last_agent_message: "Completed after automatic approval" }
+      payload: { type: "turn_aborted", message: "Turn interrupted" }
+    }),
+    JSON.stringify({
+      timestamp: old,
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call",
+        call_id: "watchdog-only-call",
+        name: "exec",
+        input: "const result = await tools.exec_command({ cmd: 'curl https://example.test', workdir: '/tmp/project', sandbox_permissions: 'require_escalated', justification: 'Needs a human decision' });"
+      }
+    }),
+    JSON.stringify({
+      timestamp: old,
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call",
+        call_id: "native-covered-call",
+        name: "exec",
+        input: JSON.stringify({ sandbox_permissions: "require_escalated", justification: "Also seen by native hook" })
+      }
+    }),
+    JSON.stringify({
+      timestamp: old,
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call",
+        call_id: "browser-origin-call",
+        name: "exec",
+        input: "const r = await tools.mcp__node_repl__js({code:`await browser.nameSession('Search');\nvar tab = await browser.tabs.new();\nawait tab.goto(\"https://www.google.com/search?q=codex\");`,title:'Search'});"
+      }
+    }),
+    JSON.stringify({
+      timestamp: old,
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call",
+        call_id: "quick-browser-call",
+        name: "exec",
+        input: "const r = await tools.mcp__node_repl__js({code:`await browser.nameSession('Local');\nvar tab = await browser.tabs.new();\nawait tab.goto('https://example.test/page');`});"
+      }
+    }),
+    JSON.stringify({
+      timestamp: old,
+      type: "response_item",
+      payload: { type: "custom_tool_call_output", call_id: "quick-browser-call", output: "completed" }
+    }),
+    JSON.stringify({
+      timestamp: recent,
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call",
+        call_id: "recent-call",
+        name: "exec",
+        input: JSON.stringify({ sandbox_permissions: "require_escalated", justification: "Still inside grace period" })
+      }
     })
   ].join("\n") + "\n");
-  const watchdogRun = spawnSync(process.execPath, [watchdog], {
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      AI_WORK_NOTIFIER_DRY_RUN: "1",
-      AI_WORK_NOTIFIER_STATE_DIR: watchdogState,
-      CODEX_SESSIONS_DIR: watchdogSessions,
-      CODEX_WATCHDOG_ONCE: "1"
-    }
-  });
-  assert.equal(watchdogRun.status, 0, watchdogRun.stderr);
-  const watchdogOutbox = fs.readFileSync(path.join(watchdogState, "outbox.ndjson"), "utf8")
-    .trim().split("\n").map((line) => JSON.parse(line));
-  assert.equal(watchdogOutbox.length, 1, "watchdog must not report auto-approved escalation requests");
-  assert.equal(watchdogOutbox[0].event, "stop", "watchdog must retain completion fallback detection");
+  fs.writeFileSync(completedSession, [
+    JSON.stringify({ timestamp: old, type: "turn_context", payload: { cwd: "/tmp/project" } }),
+    JSON.stringify({
+      timestamp: old,
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call",
+        call_id: "completed-call",
+        name: "exec",
+        input: JSON.stringify({ sandbox_permissions: "require_escalated", justification: "Completed turn" })
+      }
+    }),
+    JSON.stringify({
+      timestamp: old,
+      type: "event_msg",
+      payload: { type: "task_complete", last_agent_message: "Completed without a dangling approval" }
+    })
+  ].join("\n") + "\n");
+
+  const nativeCovered = run("permission-request", "codex", {
+    hook_event_name: "PermissionRequest",
+    session_id: "019fab74-208b-7371-b433-589ab3459587",
+    tool_use_id: "native-covered-call",
+    cwd: "/tmp/project",
+    tool_name: "exec"
+  }, "watchdog-state");
+  assert.ok(nativeCovered.notification, "the native PermissionRequest hook fixture must notify");
+
+  function runWatchdog() {
+    const result = spawnSync(process.execPath, [watchdog], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        AI_WORK_NOTIFIER_DRY_RUN: "1",
+        AI_WORK_NOTIFIER_STATE_DIR: watchdogState,
+        CODEX_SESSIONS_DIR: watchdogSessions,
+        CODEX_WATCHDOG_ONCE: "1"
+      }
+    });
+    assert.equal(result.status, 0, result.stderr);
+  }
+
+  function watchdogOutbox() {
+    return fs.readFileSync(path.join(watchdogState, "outbox.ndjson"), "utf8")
+      .trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  }
+
+  runWatchdog();
+  const watchdogEvents = watchdogOutbox();
+  const approvalEvents = watchdogEvents.filter((item) => item.event === "permission-request");
+  assert.deepEqual(
+    approvalEvents.map((item) => item.request_id).sort(),
+    ["browser-origin-call", "native-covered-call", "watchdog-only-call"],
+    "only unresolved permission-like calls older than 20 seconds may use the watchdog fallback"
+  );
+  const browserApproval = approvalEvents.find((item) => item.request_id === "browser-origin-call");
+  assert.equal(browserApproval.title, "Codex needs approval");
+  assert.match(browserApproval.body, /access_browser_origin: https:\/\/www\.google\.com/,
+    "a blocked Browser navigation must report the requested origin");
+  assert.equal(
+    approvalEvents.filter((item) => item.request_id === "native-covered-call").length,
+    1,
+    "the watchdog and native hook must deduplicate by call_id"
+  );
+  assert.equal(watchdogEvents.filter((item) => item.event === "stop").length, 1,
+    "watchdog must retain completion fallback detection");
+
+  const monitorState = JSON.parse(fs.readFileSync(path.join(watchdogState, "watchdog-state.json"), "utf8"));
+  const pending = monitorState.pendingApprovals;
+  assert.equal(pending["019fab74-208b-7371-b433-589ab3459587:recent-call"].notified_at, undefined,
+    "a request inside the 20-second grace period must remain silent");
+  for (const callId of ["auto-approved-call", "quick-function-call", "quick-browser-call", "rejected-call", "aborted-call", "completed-call"]) {
+    const session = callId === "completed-call"
+      ? "019fab74-208b-7371-b433-589ab3459588"
+      : "019fab74-208b-7371-b433-589ab3459587";
+    assert.equal(pending[`${session}:${callId}`], undefined, `${callId} must not remain pending`);
+  }
+
+  const eventCount = watchdogEvents.length;
+  runWatchdog();
+  assert.equal(watchdogOutbox().length, eventCount, "a pending request must be reported at most once");
+  const duplicateNative = run("permission-request", "codex", {
+    hook_event_name: "PermissionRequest",
+    session_id: "019fab74-208b-7371-b433-589ab3459587",
+    tool_use_id: "watchdog-only-call",
+    cwd: "/tmp/project",
+    tool_name: "exec"
+  }, "watchdog-state");
+  assert.equal(duplicateNative.notification, null, "a later native hook event must not duplicate the watchdog alert");
 
   console.log("AI Work Notifier smoke tests passed");
 } finally {

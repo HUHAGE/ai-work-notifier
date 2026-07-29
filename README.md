@@ -16,12 +16,12 @@ AI Work Notifier 把 Codex 和 Claude Code 的关键状态通过 [Bark](https://
 
 | 场景 | 来源 | Bark 铃声 |
 | --- | --- | --- |
-| 请求授权 | Claude Code / Codex `PermissionRequest` | `healthnotification` |
+| 请求授权 | Claude Code / Codex `PermissionRequest`；Codex JSONL 延迟兜底 | `healthnotification` |
 | 回合或任务完成 | Claude Code `Stop` / Codex `Stop` 或 `task_complete` | `multiwayinvitation` |
 | 会话结束 | Claude Code / Codex `SessionEnd` | `multiwayinvitation` |
 | 失败或疑似异常退出 | watchdog | `multiwayinvitation` |
 
-Codex 和 Claude Code 都使用原生 hooks。Codex 的 `PermissionRequest` hook 可覆盖 Browser Use/MCP elicitation 类授权，例如 `access_browser_origin`；会话日志和 watchdog 仅作为完成、失败和异常退出的兜底。watchdog 不会根据 `require_escalated` 猜测授权状态，因此 Codex 自动审核通过的请求不会产生误报。
+Codex 和 Claude Code 都保留原生 hooks。Codex 的 `PermissionRequest` hook 可覆盖 Browser Use/MCP elicitation 类授权，例如 `access_browser_origin`。对于 Codex Desktop 未触发该 hook 的 `functions.exec` 内嵌 `exec_command(require_escalated)`，以及 Browser 外部网址导航授权，watchdog 会从 Codex JSONL 会话日志记录请求并提取 Browser origin；仅当同一 `call_id` 持续 20 秒仍没有对应的 `custom_tool_call_output` 或 `function_call_output` 时才推送。自动批准、快速完成、拒绝、中止和已完成回合会在推送前清除 pending 状态。原生 hook 与 watchdog 共用 `call_id` 去重，同一请求只推送一次。
 
 ## 环境要求
 
@@ -69,7 +69,7 @@ codex plugin add ai-work-notifier@ai-work-notifier
 ./plugins/ai-work-notifier/scripts/install-watchdog.sh
 ```
 
-脚本会先将 notifier hooks 幂等合并到 `~/.codex/hooks.json`，保留其他 hook，并在配置变更前创建带时间戳的备份。然后它会创建并启动用户级 `launchd` 服务 `com.ai.work-notifier.watchdog`，默认把状态和日志写到 `~/.codex/state/ai-work-notifier/`。
+脚本会先将 notifier hooks 幂等合并到 `~/.codex/hooks.json`，保留其他 hook，并在配置变更前创建带时间戳的备份。然后它会创建并启动用户级 `launchd` 服务 `com.ai.work-notifier.watchdog`，默认把状态和日志写到 `~/.codex/state/ai-work-notifier/`。watchdog 默认每 10 秒轮询一次，审批兜底门槛为 20 秒；测试时可用 `CODEX_WATCHDOG_APPROVAL_DELAY_MS` 覆盖门槛。
 
 ## 配置 Bark
 
@@ -164,7 +164,7 @@ tail -n 50 ~/.codex/state/ai-work-notifier/watchdog.error.log
 
 ### Codex 没有触发提醒
 
-运行 `codex plugin list` 确认插件已安装，检查 `~/.codex/hooks.json` 是否有 notifier 的 `PermissionRequest` 条目，并检查 watchdog 是否正在运行。修改 hooks 后需要新建 Codex 任务。
+运行 `codex plugin list` 确认插件已安装，检查 `~/.codex/hooks.json` 是否有 notifier 的 `PermissionRequest` 条目，并检查 watchdog 是否正在运行。对于 `functions.exec` 内嵌审批或 Browser origin 授权，再检查 `~/.codex/state/ai-work-notifier/watchdog-state.json` 中的 `pendingApprovals`；已有对应 output 的请求不应保留。修改 hooks 后需要新建 Codex 任务。
 
 ## 隐私和安全
 

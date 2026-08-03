@@ -21,6 +21,18 @@ function shellQuote(value) {
   return `'${String(value).replaceAll("'", `'"'"'`)}'`;
 }
 
+function windowsCommand(event) {
+  const quote = (value) => `"${String(value).replaceAll('"', '\\"')}"`;
+  return [
+    "node",
+    quote(notifier),
+    "--event",
+    eventArgs[event],
+    "--provider codex",
+    quote(marker)
+  ].join(" ");
+}
+
 async function readExisting() {
   try {
     const raw = await fs.readFile(hooksFile, "utf8");
@@ -42,14 +54,16 @@ function removeOwnedHooks(matchers) {
 }
 
 function ownedMatcher(event) {
-  const command = [
-    shellQuote(process.execPath),
-    shellQuote(notifier),
-    "--event",
-    eventArgs[event],
-    "--provider codex",
-    marker
-  ].join(" ");
+  const command = process.platform === "win32"
+    ? windowsCommand(event)
+    : [
+        shellQuote(process.execPath),
+        shellQuote(notifier),
+        "--event",
+        eventArgs[event],
+        "--provider codex",
+        marker
+      ].join(" ");
   return {
     matcher: ".*",
     hooks: [{ type: "command", command, async: true, timeout: 3 }]

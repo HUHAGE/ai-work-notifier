@@ -7,10 +7,10 @@ AI Work Notifier 把 Codex 和 Claude Code 的关键状态通过 [Bark](https://
 - 同时支持 Codex 和 Claude Code。
 - 请求授权时发送提醒，但不会自动批准或拒绝操作。
 - 回合完成、会话结束、任务失败时发送结果提醒。
-- macOS watchdog 可检测 Codex/Claude Code 进程异常消失。
+- Windows 和 macOS watchdog 可检测 Codex/Claude Code 进程异常消失。
 - 自动去重，避免同一事件重复推送。
 - 推送前裁剪长文本，并遮盖常见 token、key、secret 和 Bearer 凭据。
-- Bark 地址可存入 macOS Keychain，无需写入代码或配置仓库。
+- Bark 地址可存入 Windows DPAPI 或 macOS Keychain，无需写入代码或配置仓库。
 
 ## 提醒事件和铃声
 
@@ -25,7 +25,7 @@ Codex 和 Claude Code 都保留原生 hooks。Codex 的 `PermissionRequest` hook
 
 ## 环境要求
 
-- macOS（watchdog 使用 `launchd`，密钥安全存储使用 Keychain）
+- Windows 10/11（watchdog 使用任务计划程序，密钥安全存储使用当前用户 DPAPI）或 macOS（watchdog 使用 `launchd`，密钥安全存储使用 Keychain）
 - Node.js 18 或更高版本
 - 已安装 Codex CLI 或 Claude Code
 - iPhone 已安装 Bark，并取得个人推送地址，例如 `https://api.day.app/<your-key>`
@@ -63,17 +63,27 @@ codex plugin add ai-work-notifier@ai-work-notifier
 
 ### 安装异常退出监控
 
-在仓库根目录执行：
+Windows PowerShell：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\plugins\ai-work-notifier\scripts\install-watchdog.ps1 -BarkUrl "https://api.day.app/<your-key>"
+```
+
+脚本会幂等合并 notifier hooks、用当前用户 DPAPI 加密保存 Bark 地址，并创建和启动用户级计划任务 `AI Work Notifier Watchdog`。传入 `-NoScheduledTask` 可只安装 hooks，传入 `-NoStart` 可注册任务但不立即启动。
+
+macOS：
 
 ```bash
 ./plugins/ai-work-notifier/scripts/install-watchdog.sh
 ```
 
-脚本会先将 notifier hooks 幂等合并到 `~/.codex/hooks.json`，保留其他 hook，并在配置变更前创建带时间戳的备份。然后它会创建并启动用户级 `launchd` 服务 `com.ai.work-notifier.watchdog`，默认把状态和日志写到 `~/.codex/state/ai-work-notifier/`。watchdog 默认每 10 秒轮询一次，审批兜底门槛为 20 秒；测试时可用 `CODEX_WATCHDOG_APPROVAL_DELAY_MS` 覆盖门槛。
+两个安装脚本都会保留其他 hooks，并在配置变更前创建带时间戳的备份。macOS 脚本会创建用户级 `launchd` 服务 `com.ai.work-notifier.watchdog`。状态和日志默认写到 `~/.codex/state/ai-work-notifier/`；watchdog 默认每 10 秒轮询一次，审批兜底门槛为 20 秒，测试时可用 `CODEX_WATCHDOG_APPROVAL_DELAY_MS` 覆盖门槛。
 
 ## 配置 Bark
 
-推荐把 Bark 地址写入 macOS Keychain：
+Windows 推荐在安装 watchdog 时通过 `-BarkUrl` 传入地址。安装器使用当前用户 DPAPI 加密，密文保存到 `%USERPROFILE%\.codex\state\ai-work-notifier\bark-url.dpapi`。
+
+macOS 推荐把 Bark 地址写入 Keychain：
 
 ```bash
 security add-generic-password \
@@ -89,7 +99,7 @@ security add-generic-password \
 export AI_WORK_NOTIFIER_BARK_URL='https://api.day.app/<your-key>'
 ```
 
-Keychain 和新环境变量都不存在时，插件会兼容读取旧配置 `CODEX_BARK_URL` 或 Keychain 项 `codex-bark-url`。不要把真实 Bark 地址提交到仓库。
+DPAPI/Keychain 和新环境变量都不存在时，插件会兼容读取旧配置 `CODEX_BARK_URL`；macOS 还会读取旧 Keychain 项 `codex-bark-url`。不要把真实 Bark 地址提交到仓库。
 
 ## 验证
 
@@ -112,6 +122,14 @@ JSON
 
 通知 JSON 会输出到标准错误，其中授权提醒的 `sound` 应为 `healthnotification`。
 
+Windows PowerShell 的等效 dry run：
+
+```powershell
+$env:AI_WORK_NOTIFIER_DRY_RUN = "1"
+'{"cwd":"C:\\demo","session_id":"test","tool_name":"shell","tool_input":{"command":"echo hello"}}' |
+  node .\plugins\ai-work-notifier\scripts\work-notify.mjs --event permission-request --provider codex
+```
+
 ## 手动发送完成提醒
 
 ```bash
@@ -133,7 +151,7 @@ claude plugin update ai-work-notifier@ai-work-notifier
 codex plugin add ai-work-notifier@ai-work-notifier
 ```
 
-更新后再次运行 `install-watchdog.sh`，确保 `launchd` 指向当前脚本和 Node.js 路径，并重启对应客户端。
+更新后再次运行当前平台的 `install-watchdog.ps1` 或 `install-watchdog.sh`，确保后台服务指向当前脚本和 Node.js 路径，并重启对应客户端。
 
 ## 排障
 
@@ -141,13 +159,21 @@ codex plugin add ai-work-notifier@ai-work-notifier
 
 1. 在 Bark App 中直接测试个人推送地址。
 2. 用上面的 dry run 确认事件能生成通知 JSON。
-3. 检查 Keychain 项：
+3. Windows 检查加密凭据文件和任务状态：
+
+```powershell
+Test-Path "$env:USERPROFILE\.codex\state\ai-work-notifier\bark-url.dpapi"
+Get-ScheduledTask -TaskName "AI Work Notifier Watchdog"
+Get-Content "$env:USERPROFILE\.codex\state\ai-work-notifier\watchdog.error.log" -Tail 50
+```
+
+macOS 检查 Keychain 项：
 
 ```bash
 security find-generic-password -a "$USER" -s ai-work-notifier-bark-url -w
 ```
 
-4. 检查 watchdog：
+4. macOS 检查 watchdog：
 
 ```bash
 launchctl print "gui/$(id -u)/com.ai.work-notifier.watchdog"

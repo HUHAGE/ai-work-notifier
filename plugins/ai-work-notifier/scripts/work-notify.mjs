@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +20,8 @@ const stateDir = process.env.AI_WORK_NOTIFIER_STATE_DIR
 const statePath = path.join(stateDir, "state.json");
 const outboxPath = path.join(stateDir, "outbox.ndjson");
 const lockPath = path.join(stateDir, "state.lock");
+const credentialPath = process.env.AI_WORK_NOTIFIER_BARK_CREDENTIAL_FILE
+  || path.join(stateDir, "bark-url.dpapi");
 const maxText = 900;
 
 const clients = {
@@ -100,6 +103,28 @@ function approvalDetail(input, client) {
 function barkUrl() {
   if (process.env.AI_WORK_NOTIFIER_BARK_URL) return process.env.AI_WORK_NOTIFIER_BARK_URL;
   if (process.env.CODEX_BARK_URL) return process.env.CODEX_BARK_URL;
+  if (process.platform === "win32") {
+    try {
+      const encrypted = readFileSync(credentialPath, "utf8").trim();
+      if (encrypted) {
+        const script = [
+          "$encrypted = [Console]::In.ReadToEnd().Trim()",
+          "$secure = ConvertTo-SecureString -String $encrypted",
+          "$credential = [System.Net.NetworkCredential]::new('', $secure)",
+          "[Console]::Out.Write($credential.Password)"
+        ].join("; ");
+        const value = execFileSync("powershell.exe", [
+          "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script
+        ], {
+          input: encrypted,
+          stdio: ["pipe", "pipe", "ignore"],
+          windowsHide: true
+        }).toString().trim();
+        if (value) return value;
+      }
+    } catch { /* Fall through when no Windows credential has been configured. */ }
+  }
+  if (process.platform !== "darwin") return "";
   for (const service of ["ai-work-notifier-bark-url", "codex-bark-url"]) {
     try {
       const value = execFileSync("security", ["find-generic-password", "-a", os.userInfo().username, "-s", service, "-w"], {

@@ -30,6 +30,22 @@ async function writeMonitorState(state) {
 }
 
 function clientProcessExists(provider) {
+  if (process.platform === "win32") {
+    const executable = provider === "claude" ? "claude(?:-code)?" : "codex";
+    const command = [
+      "$ErrorActionPreference = 'SilentlyContinue'",
+      `$process = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne ${process.pid} -and (`,
+      `  $_.Name -match '^(?i:${executable})(?:\\.exe)?$' -or`,
+      `  $_.CommandLine -match '(?i)(?:^|[\\\\/\\s])${executable}(?:\\.ps1|\\.cmd|\\.js)?(?:\\s|$)'`,
+      ") } | Select-Object -First 1",
+      "if ($null -ne $process) { exit 0 }",
+      "exit 1"
+    ].join("; ");
+    return spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
+      stdio: "ignore",
+      windowsHide: true
+    }).status === 0;
+  }
   const pattern = provider === "claude" ? "(^|/)(claude|claude-code)($|[ /-])" : "(^|/)codex($|[ /-])";
   return spawnSync("pgrep", ["-f", pattern], { stdio: "ignore" }).status === 0;
 }
@@ -146,12 +162,27 @@ function clearPendingForSession(monitorState, session) {
   }
 }
 
-function recentSessionFiles(knownFiles) {
-  const result = spawnSync("/usr/bin/find", [sessionsRoot, "-type", "f", "-name", "*.jsonl", "-mmin", "-120"], {
-    encoding: "utf8",
-    maxBuffer: 2 * 1024 * 1024
-  });
-  const discovered = result.status === 0 ? result.stdout.split("\n").filter(Boolean) : [];
+async function recentSessionFiles(knownFiles) {
+  const discovered = [];
+  const cutoff = Date.now() - 120 * 60 * 1000;
+
+  async function walk(directory) {
+    let entries;
+    try { entries = await fs.readdir(directory, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        await walk(file);
+      } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+        try {
+          const stat = await fs.stat(file);
+          if (stat.mtimeMs >= cutoff) discovered.push(file);
+        } catch { /* The file may disappear while scanning. */ }
+      }
+    }
+  }
+
+  await walk(sessionsRoot);
   return [...new Set([...knownFiles, ...discovered])];
 }
 
@@ -291,7 +322,7 @@ async function check() {
   monitorState.cwds ||= {};
   monitorState.ignoredSessions ||= {};
   monitorState.pendingApprovals ||= {};
-  const files = recentSessionFiles(Object.keys(monitorState.offsets));
+  const files = await recentSessionFiles(Object.keys(monitorState.offsets));
   for (const file of files) await scanSessionFile(file, monitorState, now);
   checkPendingApprovals(monitorState, now);
   await checkAbnormalStops(monitorState, now);

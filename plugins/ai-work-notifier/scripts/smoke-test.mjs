@@ -113,12 +113,36 @@ try {
   const hookConfig = JSON.parse(fs.readFileSync(hooksFile, "utf8"));
   assert.equal(hookConfig.preserved, true);
   assert.equal(hookConfig.hooks.PermissionRequest[0].hooks[0].command, "third-party-hook");
+  let permissionCommand = "";
   for (const hookEvent of ["PermissionRequest", "UserPromptSubmit", "Stop", "SessionEnd"]) {
     const owned = hookConfig.hooks[hookEvent]
       .flatMap((matcher) => matcher.hooks || [])
       .filter((hook) => hook.command?.includes("# ai-work-notifier"));
     assert.equal(owned.length, 1, `${hookEvent} must contain one notifier hook`);
     assert.match(owned[0].command, /--provider codex/);
+    if (hookEvent === "PermissionRequest") permissionCommand = owned[0].command;
+  }
+  if (process.platform === "win32") {
+    assert.match(permissionCommand, /^node /);
+    const hookExecution = spawnSync(permissionCommand, {
+      shell: true,
+      input: JSON.stringify({
+        hook_event_name: "PermissionRequest",
+        session_id: "windows-hook-session",
+        tool_use_id: "windows-hook-request",
+        cwd: "C:\\demo",
+        tool_name: "shell",
+        tool_input: { description: "Test Windows hook" }
+      }),
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        AI_WORK_NOTIFIER_DRY_RUN: "1",
+        AI_WORK_NOTIFIER_STATE_DIR: path.join(tempRoot, "windows-hook-state")
+      }
+    });
+    assert.equal(hookExecution.status, 0, hookExecution.stderr);
+    assert.equal(JSON.parse(hookExecution.stderr).title, "Codex needs approval");
   }
 
   const watchdogSessions = path.join(tempRoot, "watchdog-sessions");

@@ -1,55 +1,66 @@
 ---
 name: ai-work-notifier
-description: Configure and use iPhone Bark notifications for Codex and Claude Code approval requests, completed turns, explicit task completion, failures, and suspected abnormal stops. Use when setting up, testing, or troubleshooting AI coding-agent work reminders.
+description: Configure and use iPhone Bark notifications for Codex and Claude Code approval requests, completed turns, explicit task completion, failures, and suspected abnormal stops on Windows and macOS. Use when installing, configuring, testing, or troubleshooting AI coding-agent work reminders.
 ---
 
 # AI Work Notifier
 
-Use the bundled hooks and scripts to send Codex and Claude Code lifecycle reminders to an iPhone through Bark.
+Use the bundled hooks and scripts to send Codex and Claude Code lifecycle reminders to an iPhone through Bark. Require Node.js 18 or newer. Never put a Bark key in this skill or a repository.
 
-## Configuration
+## Install On Windows
 
-Set `AI_WORK_NOTIFIER_BARK_URL` to the Bark POST endpoint, for example `https://api.day.app/<your-key>`.
-For a persistent macOS setup, store it in Keychain:
+Run the bundled installer from this skill directory in PowerShell:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1 -BarkUrl "https://api.day.app/<your-key>"
+```
+
+The installer merges notifier hooks into `%USERPROFILE%\.codex\hooks.json`, preserves existing hooks, stores the Bark URL with current-user Windows DPAPI, and creates the per-user `AI Work Notifier Watchdog` scheduled task. Omit `-BarkUrl` to keep an existing credential or use `AI_WORK_NOTIFIER_BARK_URL`. Start a new Codex task after hook changes.
+
+For a hooks-only installation, pass `-NoScheduledTask`. Use `-NoStart` to register the watchdog without starting it immediately.
+
+Inspect the Windows service and logs with:
+
+```powershell
+Get-ScheduledTask -TaskName "AI Work Notifier Watchdog"
+Get-Content "$env:USERPROFILE\.codex\state\ai-work-notifier\watchdog.error.log" -Tail 50
+```
+
+## Install On macOS
+
+Store the Bark URL in Keychain, then install the launch agent:
 
 ```bash
 security add-generic-password -a "$USER" -s ai-work-notifier-bark-url -w 'https://api.day.app/<your-key>' -U
-```
-
-The notifier falls back to the legacy `CODEX_BARK_URL` environment variable and `codex-bark-url` Keychain item. Never put the key in this skill or a repository.
-
-Set `AI_WORK_NOTIFIER_DRY_RUN=1` to test without sending a phone notification.
-Set `AI_WORK_NOTIFIER_STATE_DIR` only when the default state directory is unsuitable.
-
-Install the abnormal-stop watchdog with:
-
-```bash
 scripts/install-watchdog.sh
 ```
 
-The script idempotently merges native Codex hooks into `~/.codex/hooks.json`, preserving other hooks, and creates a per-user `launchd` agent. Codex session logs provide completion and failure fallback detection. They also cover Codex Desktop `functions.exec` calls whose nested `exec_command(require_escalated)` or Browser external-origin navigation does not trigger the native hook: the watchdog waits 20 seconds and alerts only while the call still has no matching output. Claude Code uses the plugin hooks and shares the watchdog for abnormal-stop detection. Start a new Codex task after hook changes.
+The notifier also accepts `AI_WORK_NOTIFIER_BARK_URL`, the legacy `CODEX_BARK_URL`, and the legacy `codex-bark-url` Keychain item. Set `AI_WORK_NOTIFIER_DRY_RUN=1` to test without sending a phone notification. Set `AI_WORK_NOTIFIER_STATE_DIR` only when the default state directory is unsuitable.
 
 ## Events
 
-- `PermissionRequest` sends an approval alert and never approves or denies the request. Codex Browser Use and MCP elicitation requests such as `access_browser_origin` are covered by this native hook.
-- `watchdog.mjs` tracks Codex JSONL `require_escalated` calls and literal Browser HTTP(S) navigation origins by `call_id`. A request is reported only after 20 seconds without a matching `custom_tool_call_output` or `function_call_output`; outputs, rejections, aborts, and completed turns clear pending requests before notification. Its alerts use the same request ID as the native hook for deduplication.
+- `PermissionRequest` sends an approval alert and never approves or denies the request.
+- `watchdog.mjs` tracks unresolved Codex `require_escalated` calls and Browser HTTP(S) navigation by `call_id`, waits 20 seconds, and deduplicates against native hooks.
 - `Stop` sends a turn-finished alert with a clipped, redacted final message.
 - `SessionEnd` sends a session-ended alert.
-- `watchdog.mjs` reports an active Codex or Claude Code session when its client process disappears after the stale threshold.
+- The watchdog reports an active Codex or Claude Code session when its client process disappears after the stale threshold.
 
-For semantic completion, run:
+## Send Explicit Completion
 
-```bash
-node scripts/work-notify.mjs --event done --provider codex <<'JSON'
-{"cwd":"/path/to/repo","session_id":"manual","turn_id":"manual","summary":"Task completed"}
-JSON
+On Windows, pipe a JSON payload into the notifier:
+
+```powershell
+'{"cwd":"C:\\path\\to\\repo","session_id":"manual","turn_id":"manual","summary":"Task completed"}' | node scripts\work-notify.mjs --event done --provider codex
 ```
 
-Use `--provider claude` when the completion belongs to Claude Code.
+Use `--provider claude` for Claude Code. On macOS, use the equivalent shell pipeline or heredoc.
 
-## Validation
+## Validate
 
-Run the notifier in dry-run mode with representative Codex and Claude Code JSON fixtures. Verify provider-specific titles and groups, duplicate suppression, secret redaction, and these Bark sounds:
+Run:
 
-- approval requests: `healthnotification`
-- successful completion and all other notifications: `multiwayinvitation`
+```powershell
+node scripts\smoke-test.mjs
+```
+
+Verify provider-specific titles and groups, duplicate suppression, secret redaction, and Bark sounds. Approval requests use `healthnotification`; successful completion and other notifications use `multiwayinvitation`.

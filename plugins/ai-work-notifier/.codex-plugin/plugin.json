@@ -1,6 +1,6 @@
 {
   "name": "ai-work-notifier",
-  "version": "0.2.3+codex.20260729013533",
+  "version": "0.3.0+codex.20260803174500",
   "description": "Send iPhone Bark notifications when Codex or Claude Code needs approval, finishes work, or appears to stop unexpectedly.",
   "author": {
     "name": "HUHAGE",
